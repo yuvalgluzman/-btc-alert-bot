@@ -1,3 +1,8 @@
 {
-  "alerts": {}
+  "alerts": {
+    "above_60000": {
+      "fired": false
+    }
+  },
+  "heartbeat_month": "2026-12"
 }
