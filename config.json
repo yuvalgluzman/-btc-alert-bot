@@ -1,0 +1,11 @@
+{
+  "alerts": [
+    { "price": 60000, "direction": "above" }
+  ],
+  "repeat": false,
+  "rearm_percent": 2.0,
+  "ai": {
+    "enabled": true,
+    "model": "claude-sonnet-5-5"
+  }
+}
