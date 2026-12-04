@@ -518,11 +518,19 @@ def send_email(text, dry_run=False):
     import ssl
     from email.message import EmailMessage
 
+    def clean(s):
+        # Drop spaces and invisible characters (e.g. RTL marks that can sneak in
+        # when copying from a Hebrew interface). Addresses/app passwords are ASCII.
+        return "".join(ch for ch in s if ch.isascii() and not ch.isspace())
+
+    user = clean(os.environ.get("EMAIL_USER", ""))
+    password = clean(os.environ.get("EMAIL_PASSWORD", ""))
+    to = clean(os.environ.get("EMAIL_TO", "")) or user
+
     msg = EmailMessage()
     msg["Subject"] = _email_subject(text)
-    user = os.environ.get("EMAIL_USER", "").strip()
     msg["From"] = user
-    msg["To"] = os.environ.get("EMAIL_TO", "").strip() or user
+    msg["To"] = to
     msg.set_content(text)
     msg.add_alternative(_email_html(text), subtype="html")
     if dry_run:
@@ -530,21 +538,39 @@ def send_email(text, dry_run=False):
         print("Subject:", msg["Subject"])
         print(text)
         return True
+
+    # Safe diagnostics (never prints the password itself)
+    domain = user.split("@")[-1] if "@" in user else "(missing @)"
+    print(f"[email] user domain: {domain} | password length: {len(password)} (Gmail app password = 16)")
+
     host = os.environ.get("EMAIL_SMTP_HOST", "").strip() or "smtp.gmail.com"
-    port = int(os.environ.get("EMAIL_SMTP_PORT", "").strip() or 465)
-    password = os.environ.get("EMAIL_PASSWORD", "").replace(" ", "").strip()
+    port_env = os.environ.get("EMAIL_SMTP_PORT", "").strip()
+    ports = [int(port_env)] if port_env else [465, 587]
     ctx = ssl.create_default_context()
-    if port == 465:
-        with smtplib.SMTP_SSL(host, port, context=ctx, timeout=HTTP_TIMEOUT) as s:
-            s.login(user, password)
-            s.send_message(msg)
-    else:
-        with smtplib.SMTP(host, port, timeout=HTTP_TIMEOUT) as s:
-            s.starttls(context=ctx)
-            s.login(user, password)
-            s.send_message(msg)
-    print(f"[email] sent to {msg['To']}")
-    return True
+    errors = []
+    for port in ports:
+        stage = "connect"
+        try:
+            if port == 465:
+                s = smtplib.SMTP_SSL(host, port, context=ctx, timeout=HTTP_TIMEOUT)
+            else:
+                s = smtplib.SMTP(host, port, timeout=HTTP_TIMEOUT)
+                s.ehlo()
+                stage = "starttls"
+                s.starttls(context=ctx)
+                s.ehlo()
+            with s:
+                stage = "login"
+                s.login(user, password)
+                stage = "send"
+                s.send_message(msg)
+            print(f"[email] sent to {to} via {host}:{port}")
+            return True
+        except Exception as e:  # noqa: BLE001
+            err = f"{host}:{port} failed at '{stage}': {type(e).__name__}: {e}"
+            print(f"[email] {err}", file=sys.stderr)
+            errors.append(err)
+    raise RuntimeError(" | ".join(errors))
 
 
 def send_message(text, dry_run=False):
