@@ -1,0 +1,61 @@
+name: BTC price alert
+
+on:
+  schedule:
+    # Every 10 minutes (GitHub may delay scheduled runs by a few minutes).
+    # Private repo? Change to "*/30 * * * *" to stay inside the free minutes.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = regular check, test = send a test message now"
+        required: true
+        default: "test"
+        type: choice
+        options: [test, check]
+
+permissions:
+  contents: write   # needed to save state.json (which alerts were already sent)
+
+concurrency:
+  group: btc-alert
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run bot
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python bot.py --mode "${{ github.event.inputs.mode || 'check' }}"
+
+      - name: Save state
+        if: always()
+        run: |
+          git config user.name "btc-alert-bot"
+          git config user.email "btc-alert-bot@users.noreply.github.com"
+          git add state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update alert state"
+            git pull --rebase --quiet || true
+            git push
+          fi
